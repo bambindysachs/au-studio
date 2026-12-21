@@ -493,10 +493,11 @@ const linkButton=document.createElement('button');linkButton.textContent='Kalıc
 const recover=document.createElement('button');recover.textContent='Önceki kaydı kurtar';linkButton.after(recover);recover.onclick=async()=>{try{const old=db&&await dbRead('previous');if(!old)return status('Önceki kayıt bulunamadı.');if(confirm('Önceki kayıt açılsın mı? Mevcut projeyi önce JSON olarak indir.')){download('au-before-recovery.json',JSON.stringify(d),'application/json');d=migrate(JSON.parse(old));setup();await persist(true)}}catch{status('Kurtarma başarısız.')}};
 let lastLocal66=false;async function boot(){indicator.textContent='Kayıt sistemi açılıyor…';try{db=await openDB();const old=await dbRead('current');lastLocal66=!!old||!!localStorage.getItem('au-studio-v1');if(old)d=migrate({...fresh(),...JSON.parse(old)});}catch{}setup();storageReady=true;await persist(true)}
 
+const recoveryHash=new URLSearchParams(location.hash.slice(1)), recovering=recoveryHash.get('type')==='recovery';
 const cloud = window.supabase?.createClient('https://fitltbnwsdfnvgbssahe.supabase.co','sb_publishable_ESSeXv5l_vPITarWNzV6Qg_V7OLJ9ob');
 let user=null, remote=null, baseline=null, busy=false, timer=null, blocked=true;
 const box=document.createElement('div');box.style.cssText='position:fixed;inset:0;background:#17131a;z-index:99999;display:flex;align-items:center;justify-content:center;color:white';
-box.innerHTML='<div style="width:min(360px,85vw)"><h2>AU Studio V6.7 · Private Login</h2><input id="cloudEmail" type="email" placeholder="Email" autocomplete="username"><input id="cloudPass" type="password" placeholder="Password" autocomplete="current-password"><button id="cloudLogin">Giriş yap</button><p id="cloudError"></p></div>';document.body.append(box);
+box.innerHTML='<div style="width:min(360px,85vw)"><h2>AU Studio V6.7 · Private Login</h2><input id="cloudEmail" type="email" placeholder="Email" autocomplete="username"><input id="cloudPass" type="password" placeholder="Password" autocomplete="current-password"><button id="cloudLogin">Giriş yap</button><button id="forgot" class="secondary">Şifremi unuttum</button><p id="cloudError" role="status"></p></div>';document.body.append(box);
 const cloudBar=document.createElement('div');cloudBar.id='sync66';document.querySelector('header').after(cloudBar);cloudBar.innerHTML='<div><strong id="cloudState" role="status">Bağlanıyor</strong><small id="counts"></small></div> <button id="cloudSync">Şimdi eşitle</button> <button id="cloudOut">Çıkış</button>';
 // Private immutable media objects; local project remains portable as data URLs.
 const mediaCache=new Map();
@@ -696,7 +697,46 @@ $('add').onclick=async()=>{
 $('quickGallery').onclick=()=>{if($('app').value!=='Gallery'){if(!maySwitch66())return;$('app').value='Gallery';fields()}$('app').scrollIntoView({block:'start'})}
 $('jump').onclick=()=>$('preview').scrollIntoView({block:'center'})
 $('save').onclick=async()=>{await persist(true);await syncCloud()}
-$('cloudLogin').onclick=async()=>{try{if(!cloud)throw Error('Supabase kütüphanesi yüklenemedi');$('cloudLogin').disabled=true;const {data,error}=await cloud.auth.signInWithPassword({email:$('cloudEmail').value,password:$('cloudPass').value});if(error)throw error;user=data.user;$('cloudPass').value='';await connectCloud();box.remove()}catch(e){$('cloudError').textContent=e.message}finally{if($('cloudLogin'))$('cloudLogin').disabled=false}};
+const studioURL='https://bambindysachs.github.io/au-studio/'
+const notice=t=>$('cloudError').textContent=t
+if(recoveryHash.has('error'))notice('Bağlantı geçersiz veya süresi dolmuş. Yeni bir sıfırlama bağlantısı iste.')
+$('forgot').onclick=async()=>{
+ const email=$('cloudEmail').value.trim()
+ if(!email||!$('cloudEmail').checkValidity())return notice('Studio hesabının e-posta adresini gir.')
+ $('forgot').disabled=true
+ try{
+ const {error}=await cloud.auth.resetPasswordForEmail(email,{redirectTo:studioURL})
+ if(error)throw error
+ notice('Adres kayıtlıysa bağlantı gönderildi. Gelen kutunu ve spam klasörünü kontrol et.')
+ }catch(e){notice(e.message);$('forgot').disabled=false}
+}
+if(recovering){
+ for(const id of ['cloudLogin','cloudEmail','cloudPass','forgot'])$(id).style.display='none'
+ box.querySelector('h2').textContent='AU Studio · Yeni şifre'
+ $('cloudError').insertAdjacentHTML('beforebegin','<form id="resetForm"><input type="password" id="newPass" required minlength="8" autocomplete="new-password" placeholder="Yeni şifre (en az 8 karakter)"><input type="password" id="repeatPass" required autocomplete="new-password" placeholder="Yeni şifre tekrar"><button id="changePass" disabled>Şifreyi kaydet</button></form><a style="color:white" href="'+studioURL+'">Girişe dön</a>')
+ notice('Bağlantı doğrulanıyor…')
+ if(cloud){
+ let verified=false
+ cloud.auth.onAuthStateChange((event,session)=>{
+ if(event==='PASSWORD_RECOVERY'&&session?.user){verified=true;$('changePass').disabled=false;notice('Studio hesabın için yeni şifre belirle.')}
+ })
+ setTimeout(()=>{if(!verified)notice('Bağlantı doğrulanamadı. Girişe dönüp yeni bir bağlantı iste.')},15000)
+ $('resetForm').onsubmit=async e=>{
+ e.preventDefault()
+ if(!verified)return
+ if($('newPass').value!==$('repeatPass').value)return notice('Şifreler eşleşmiyor.')
+ $('changePass').disabled=true
+ try{
+ const {error}=await cloud.auth.updateUser({password:$('newPass').value})
+ if(error)throw error
+ verified=false;$('resetForm').reset();$('resetForm').style.display='none'
+ notice('Şifren değişti. Girişe dönüp yeni Studio şifrenle giriş yap.')
+ await cloud.auth.signOut({scope:'local'})
+ }catch(err){if(verified){notice(err.message);$('changePass').disabled=false}}
+ }
+ }
+}
+$('cloudLogin').onclick=async()=>{try{if(!cloud)throw Error('Supabase kütüphanesi yüklenemedi');$('cloudLogin').disabled=true;const {data,error}=await cloud.auth.signInWithPassword({email:$('cloudEmail').value.trim(),password:$('cloudPass').value});if(error)throw error;user=data.user;$('cloudPass').value='';await connectCloud();box.remove()}catch(e){$('cloudError').textContent=e.message}finally{if($('cloudLogin'))$('cloudLogin').disabled=false}};
 $('cloudSync').onclick=async()=>{try{if(blocked)await connectCloud();else await syncCloud()}catch(e){cloudState(e.message)}};
 $('cloudOut').onclick=async()=>{if(!maySwitch66())return;await syncCloud();if(blocked||!eq(d,baseline===null?null:JSON.parse(baseline))){if(!confirm('Buluta kaydedilmemiş değişiklik olabilir. JSON yedeği indirip çıkılsın mı?'))return;download('au-before-logout.json',JSON.stringify(d),'application/json')}await cloud.auth.signOut();user=null;location.reload()};
 setInterval(()=>{if(!document.hidden&&!failures)syncCloud()},5000);
