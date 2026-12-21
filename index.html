@@ -516,9 +516,9 @@ async function mediaEncode(v){
 async function mediaDecode(v){
  if(v&&typeof v==='object'&&typeof v.__auMedia==='string'){
   const path=v.__auMedia;if(!path.startsWith(user.id+'/'))throw Error('Geçersiz medya yolu');
-  for(const [data,p] of mediaCache)if(p===path)return data;
+  for(const [data,p] of mediaCache)if(p===path){if(loadingStudio){loadedCount++;loadMessage()}return data;}
   const {data,error}=await cloud.storage.from('au-media').download(path);if(error)throw Error('Medya indirme: '+error.message);
-  const url=await readFile(v.mime&&data.type!==v.mime?new Blob([data],{type:v.mime}):data);mediaCache.set(url,path);return url;
+  const url=await readFile(v.mime&&data.type!==v.mime?new Blob([data],{type:v.mime}):data);mediaCache.set(url,path);if(loadingStudio){loadedCount++;loadMessage()}return url;
  }
  if(Array.isArray(v)){const result=[];for(const item of v)result.push(await mediaDecode(item));return result}
  if(v&&typeof v==='object'){const out={};for(const [k,x] of Object.entries(v))out[k]=await mediaDecode(x);return out}return v;
@@ -568,7 +568,10 @@ async function installProject(x){
 }
 async function unpack(r){
  if(!validProject(r.project_data))throw Error('Bulut verisi eksik')
- return migrate({...fresh(),...await mediaDecode(r.project_data)})
+ if(loadingStudio){loadedCount=0;totalCount=0;const count=x=>{if(x&&typeof x==='object'){if(typeof x.__auMedia==='string')totalCount++;else Object.values(x).forEach(count)}};count(r.project_data);loadMessage()}
+ const values=await mediaDecode(r.project_data)
+ if(loadingStudio)notice('Giriş başarılı. Proje hazırlanıyor…')
+ return migrate({...fresh(),...values})
 }
 async function connectCloud(){
  blocked=true;showSync('Bulut okunuyor…')
@@ -736,7 +739,37 @@ if(recovering){
  }
  }
 }
-$('cloudLogin').onclick=async()=>{try{if(!cloud)throw Error('Supabase kütüphanesi yüklenemedi');$('cloudLogin').disabled=true;const {data,error}=await cloud.auth.signInWithPassword({email:$('cloudEmail').value.trim(),password:$('cloudPass').value});if(error)throw error;user=data.user;$('cloudPass').value='';await connectCloud();box.remove()}catch(e){$('cloudError').textContent=e.message}finally{if($('cloudLogin'))$('cloudLogin').disabled=false}};
+let loadingStudio=false,loadedCount=0,totalCount=0
+function loadMessage(){if(loadingStudio)notice('Giriş başarılı. Medya yükleniyor… '+loadedCount+' / '+totalCount)}
+async function enterStudio(){
+ if(loadingStudio)return
+ loadingStudio=true;loadedCount=totalCount=0
+ const button=$('cloudLogin')
+ button.disabled=true
+ try{
+ if(!cloud)throw Error('Supabase bağlantısı kurulamadı.')
+ if(!user){
+ notice('Giriş kontrol ediliyor…')
+ const {data,error}=await cloud.auth.signInWithPassword({email:$('cloudEmail').value.trim(),password:$('cloudPass').value})
+ if(error)throw error
+ user=data.user
+ }
+ $('cloudPass').value=''
+ for(const id of ['cloudEmail','cloudPass','forgot'])$(id).style.display='none'
+ box.querySelector('h2').textContent='AU Studio · Giriş başarılı'
+ button.textContent='Proje açılıyor…'
+ notice('Bulut kayıtları okunuyor…')
+ await connectCloud()
+ box.remove()
+ }catch(e){
+ if(user){
+ button.textContent='Yüklemeyi tekrar dene'
+ notice('Oturum açık. Proje yüklenemedi. '+e.message)
+ }else notice(e.code==='invalid_credentials'?'Studio e-postası veya şifresi eşleşmedi.':e.message)
+ }finally{loadingStudio=false;button.disabled=false}
+}
+$('cloudLogin').onclick=enterStudio
+$('cloudPass').onkeydown=e=>{if(e.key==='Enter')$('cloudLogin').click()}
 $('cloudSync').onclick=async()=>{try{if(blocked)await connectCloud();else await syncCloud()}catch(e){cloudState(e.message)}};
 $('cloudOut').onclick=async()=>{if(!maySwitch66())return;await syncCloud();if(blocked||!eq(d,baseline===null?null:JSON.parse(baseline))){if(!confirm('Buluta kaydedilmemiş değişiklik olabilir. JSON yedeği indirip çıkılsın mı?'))return;download('au-before-logout.json',JSON.stringify(d),'application/json')}await cloud.auth.signOut();user=null;location.reload()};
 setInterval(()=>{if(!document.hidden&&!failures)syncCloud()},5000);
